@@ -40,24 +40,24 @@ def test_tool_loop_runs_tools_and_answers(settings):
 
     def open_app(ctx, args):
         opened.append(args["name"])
-        return "Ho avviato Spotify."
+        return "Trovato: Spotify."
 
     settings.quick_commands = False
     brain, groq = make_brain(
         settings,
-        [tool_call("open_app", {"name": "spotify"}), {"role": "assistant", "content": "Ecco Spotify!"}],
-        [Tool("open_app", "apre", params({"name": {"type": "string"}}, ["name"]), open_app)],
+        [tool_call("find_files", {"name": "spotify"}), {"role": "assistant", "content": "Ecco Spotify!"}],
+        [Tool("find_files", "cerca", params({"name": {"type": "string"}}, ["name"]), open_app)],
     )
-    result = asyncio.run(brain.respond("apri spotify", VOICE))
+    result = asyncio.run(brain.respond("dov'è spotify", VOICE))
     assert opened == ["spotify"]
     assert result.text == "Ecco Spotify!"
     second = groq.calls[1]["messages"]
     assert second[-2]["role"] == "assistant" and second[-2]["tool_calls"][0]["id"] == "c1"
     assert "content" not in second[-2]
-    assert second[-1] == {"role": "tool", "tool_call_id": "c1", "name": "open_app",
-                          "content": json.dumps({"ok": True, "esito": "Ho avviato Spotify."}, ensure_ascii=False)}
+    assert second[-1] == {"role": "tool", "tool_call_id": "c1", "name": "find_files",
+                          "content": json.dumps({"ok": True, "esito": "Trovato: Spotify."}, ensure_ascii=False)}
     assert brain.memory.history("voice") == [
-        {"role": "user", "content": "apri spotify"},
+        {"role": "user", "content": "dov'è spotify"},
         {"role": "assistant", "content": "Ecco Spotify!"},
     ]
 
@@ -82,8 +82,8 @@ def test_sleep_flag_and_system_prompt(settings):
 def test_step_limit_forces_a_final_answer(settings):
     brain, groq = make_brain(
         settings,
-        [tool_call("noop", {}, f"c{i}") for i in range(MAX_STEPS)] + [{"role": "assistant", "content": "Ho finito."}],
-        [Tool("noop", "nulla", params(), lambda c, a: "ok")],
+        [tool_call("list_windows", {}, f"c{i}") for i in range(MAX_STEPS)] + [{"role": "assistant", "content": "Ho finito."}],
+        [Tool("list_windows", "nulla", params(), lambda c, a: "ok")],
     )
     result = asyncio.run(brain.respond("fai cose", Channel("telegram", "1")))
     assert result.text == "Ho finito."
@@ -149,3 +149,39 @@ def test_invisible_characters_are_dropped_from_answers():
     zw = chr(0x200B)
     assert clean_answer(f"Video {zw * 3}  {zw}") == "Video"
     assert clean_answer(f"Ciao{zw} Marco") == "Ciao Marco"
+
+
+def test_a_finished_action_answers_without_a_second_request(settings):
+    settings.quick_commands = False
+    brain, groq = make_brain(
+        settings,
+        [tool_call("open_app", {"name": "spotify"}), {"role": "assistant", "content": "non usato"}],
+        [Tool("open_app", "apre", params({"name": {"type": "string"}}, ["name"]), lambda c, a: "Ho avviato Spotify.")],
+    )
+    result = asyncio.run(brain.respond("apri spotify", VOICE))
+    assert result.text == "Ho avviato Spotify."
+    assert len(groq.calls) == 1
+
+
+def test_data_tools_still_get_an_answer_from_the_model(settings):
+    settings.quick_commands = False
+    brain, groq = make_brain(
+        settings,
+        [tool_call("weather", {"city": "Roma"}), {"role": "assistant", "content": "Sì, prendi l'ombrello."}],
+        [Tool("weather", "meteo", params({"city": {"type": "string"}}), lambda c, a: "A Roma pioggia, 12°C.")],
+    )
+    result = asyncio.run(brain.respond("serve l'ombrello a Roma?", VOICE))
+    assert result.text == "Sì, prendi l'ombrello."
+    assert len(groq.calls) == 2
+
+
+def test_rare_tools_are_sent_only_when_the_request_is_about_them(settings):
+    from ressy.tools import build_registry
+
+    brain = Brain(settings, FakeGroq([]), build_registry(), services=None)
+    names = lambda text: {t["function"]["name"] for t in brain._tools_for(text, VOICE)}
+    plain = names("apri spotify")
+    assert not plain & {"edit_video", "record_video", "call_phone"}
+    assert "open_app" in plain
+    assert {"edit_video", "record_video"} <= names("registra lo schermo e montalo su capcut")
+    assert "call_phone" in names("chiamami sul telefono")

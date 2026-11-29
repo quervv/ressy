@@ -83,7 +83,7 @@ class DiscordFrontend:
         name = user.name if user else "Ressy"
         return {
             "url": self.settings.discord_invite_url or None,
-            "instruction": f"Scrivi in privato al bot {name}: !collega {code}",
+            "instruction": texts.pair_instruction("discord", code, name),
         }
 
     async def _send(self, channel: discord.abc.Messageable, reply: OutgoingReply) -> None:

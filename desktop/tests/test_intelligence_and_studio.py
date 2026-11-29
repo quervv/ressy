@@ -73,7 +73,6 @@ def test_brain_isolates_unrelated_new_request_and_keeps_followups(settings):
     ])
     llm = _ScriptLLM([
         _call("open_app", {"name": "Spotify"}, "c1"),
-        _say("Ho aperto Spotify."),
         _call("weather", {"city": "Roma"}, "c2"),
         _say("A Roma oggi ci sono 22°C."),
         _call("weather", {"city": "Roma"}, "c3"),

@@ -33,6 +33,15 @@ def models_dir() -> Path:
     return path
 
 
+_FULL_CTX = 1500
+_MIN_CTX = 768
+
+
+def audio_ctx_for(seconds: float) -> int:
+    frames = int(seconds / 30 * _FULL_CTX) + 128
+    return 0 if frames >= _FULL_CTX else max(_MIN_CTX, frames)
+
+
 def model_path(name: str) -> Path:
     return models_dir() / f"ggml-{name}.bin"
 
@@ -170,6 +179,7 @@ class LocalWhisper:
                 suppress_blank=True,
                 no_speech_thold=0.55,
                 beam_search={"beam_size": 2, "patience": -1.0},
+                audio_ctx=audio_ctx_for(len(audio) / 16000),
             )
             self._schedule_unload_locked()
         out = []

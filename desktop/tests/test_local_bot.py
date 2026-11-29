@@ -96,3 +96,25 @@ async def _bad_token(bot_settings):
         await asyncio.sleep(0.05)
     assert "token" in (bot.error or "".join(errors))
     await bot.stop()
+
+
+@pytest.mark.parametrize("code", ["it", "en"])
+def test_local_bot_speaks_the_app_language(bot_settings, monkeypatch, code):
+    from ressy import i18n
+
+    _import_server()
+    monkeypatch.setattr(i18n, "_language", code)
+    assert LocalBot(bot_settings)._server_settings().language == code
+
+
+def test_server_config_keeps_the_language(tmp_path, monkeypatch):
+    from ressy import install
+
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+    assert install.ServerConfig.load().language == "it"
+    cfg = install.ServerConfig(telegram_token="", port=9000, language="en")
+    cfg.save()
+    loaded = install.ServerConfig.load()
+    assert (loaded.language, loaded.port) == ("en", 9000)
+    install.ServerConfig.path().write_text('{"port": 9000}', encoding="utf-8")
+    assert install.ServerConfig.load().language == "it"

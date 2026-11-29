@@ -180,11 +180,11 @@ def test_a_plan_that_is_one_step_goes_the_usual_way(settings):
     brain, llm = make(settings, [
         plan(("manda a Luca il messaggio «compra il pane e passa da me»", False)),
         call("send_discord_message", {"name": "Luca", "message": "compra il pane e passa da me"}),
-        say("Fatto, ho scritto a Luca."),
     ], [recorder(done, "send_discord_message", "Messaggio inviato.")])
     result = asyncio.run(brain.respond("manda a luca compra il pane e passa da me", VOICE))
     assert done == [("send_discord_message", {"name": "Luca", "message": "compra il pane e passa da me"})]
-    assert result.text == "Fatto, ho scritto a Luca."
+    assert result.text == "Messaggio inviato."
+    assert len(llm.calls) == 2
     assert llm.calls[1]["messages"][-1] == {"role": "user", "content": "manda a luca compra il pane e passa da me"}
 
 
@@ -226,8 +226,7 @@ def test_a_message_is_never_sent_twice_in_one_request(settings):
     ], [recorder(done, "send_discord_message", "Inviato a Marco.")])
     asyncio.run(brain.respond("saluta marco", VOICE))
     assert len(done) == 1
-    again = json.loads(llm.calls[2]["messages"][-1]["content"])
-    assert again == {"ok": True, "esito": "Già fatto poco fa: Inviato a Marco."}
+    assert len(llm.calls) == 1
 
 
 def test_actions_on_the_screen_take_turns_across_requests():

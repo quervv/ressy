@@ -62,14 +62,7 @@ class TelegramFrontend:
         self.username = me.username
         try:
             await self.app.bot.set_my_commands(
-                [
-                    BotCommand("collega", "Collega questo account al tuo PC"),
-                    BotCommand("stato", "Stato del PC collegato"),
-                    BotCommand("voce", "Risposte vocali: sempre, auto o mai"),
-                    BotCommand("notifiche", "Avvisi quando il PC va offline/online"),
-                    BotCommand("scollega", "Scollega questo account"),
-                    BotCommand("aiuto", "Come funziona Ressy"),
-                ]
+                [BotCommand(name, description) for name, description in texts.bot_commands()]
             )
         except TelegramError:
             log.warning("could not set the bot command menu", exc_info=True)
@@ -93,7 +86,7 @@ class TelegramFrontend:
 
     def pair_hint(self, code: str) -> dict:
         url = f"https://t.me/{self.username}?start={code}" if self.username else None
-        return {"url": url, "instruction": f"Apri il link oppure invia /collega {code} al bot."}
+        return {"url": url, "instruction": texts.pair_instruction("telegram", code)}
 
     @staticmethod
     def _identity(update: Update) -> Identity:

@@ -158,7 +158,7 @@ def loose_wake(transcript: str) -> WakeMatch:
         elif last >= 0:
             break
         elif index >= 3:
-            return WakeMatch(False)
+            break
     if last < 0:
         words = [w for w, _, _ in spans]
         for count in range(1, min(4, len(words)) + 1):

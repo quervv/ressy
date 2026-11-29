@@ -108,6 +108,54 @@ def register_uninstall(install_dir: Path, size_kb: int) -> None:
         _reg_set(UNINSTALL_KEY, name, value)
 
 
+def _reg_get(key_path: str, name: str) -> str:
+    import winreg
+
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key_path) as key:
+            value, _ = winreg.QueryValueEx(key, name)
+            return str(value or "")
+    except OSError:
+        return ""
+
+
+_SHORTCUT_ARGS = {
+    "Ressy.lnk": "",
+    "Ressy Server.lnk": "--server",
+    "Ferma Ressy Server.lnk": "--server-stop",
+    "Stop Ressy Server.lnk": "--server-stop",
+    "Disinstalla Ressy.lnk": "--uninstall",
+    "Uninstall Ressy.lnk": "--uninstall",
+}
+
+
+def use_native_host(install_dir: Path) -> None:
+    exe = runtime_exe(install_dir)
+    if exe.name.lower() != APP_EXE.lower() or not exe.is_file():
+        return
+    for name, args in ((RUN_APP, "--background"), (RUN_SERVER, "--server")):
+        current = _reg_get(RUN_KEY, name)
+        if current and "pythonw.exe" in current.lower():
+            set_run(name, subprocess.list2cmdline(runtime_cmd(install_dir, args)))
+    from .i18n import tr
+
+    descriptions = {
+        "": tr("Ressy, l'assistente vocale"),
+        "--server": tr("Il server del tuo bot"),
+        "--server-stop": tr("Ferma il server del bot"),
+        "--uninstall": tr("Disinstalla Ressy"),
+    }
+    links = [start_menu_dir() / name for name in _SHORTCUT_ARGS] + [desktop_dir() / "Ressy.lnk"]
+    for link in links:
+        if not link.is_file():
+            continue
+        args = _SHORTCUT_ARGS[link.name]
+        try:
+            create_shortcut(link, exe, args, descriptions[args])
+        except OSError:
+            log.warning("cannot update shortcut %s", link, exc_info=True)
+
+
 def unregister_uninstall() -> None:
     import winreg
 
@@ -203,6 +251,7 @@ class ServerConfig:
     discord_token: str = ""
     discord_invite_url: str = ""
     port: int = DEFAULT_SERVER_PORT
+    language: str = "it"
 
     @staticmethod
     def path() -> Path:
@@ -223,6 +272,7 @@ class ServerConfig:
                 except Exception:
                     log.warning("cannot decrypt %s", name)
         cfg.discord_invite_url = str(raw.get("discord_invite_url") or "")
+        cfg.language = "en" if str(raw.get("language") or "").strip().lower() == "en" else "it"
         try:
             cfg.port = max(1, min(65535, int(raw.get("port") or DEFAULT_SERVER_PORT)))
         except (TypeError, ValueError):
@@ -237,6 +287,7 @@ class ServerConfig:
             "discord_token_enc": dpapi.protect(self.discord_token) if self.discord_token else "",
             "discord_invite_url": self.discord_invite_url,
             "port": int(self.port),
+            "language": self.language,
         }
         tmp = path.with_suffix(".tmp")
         tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
@@ -381,6 +432,7 @@ def run_server() -> int:
         host="0.0.0.0",
         port=cfg.port,
         db_path=str(folder / "ressy.db"),
+        language=cfg.language,
     )
 
     import asyncio

@@ -162,6 +162,8 @@ class ToolRegistry:
             if not isinstance(raw, dict):
                 raise ToolError(tr("argomenti non validi"))
             args = coerce_args(tool, raw)
+            if raw.get("_choice"):
+                args["_choice"] = str(raw["_choice"])
         except (ValueError, ToolError) as exc:
             needs = isinstance(exc, NeedsInputError)
             return _result(False, tr("Argomenti non validi: {exc}").format(exc=exc), needs_input=needs)
@@ -177,7 +179,11 @@ class ToolRegistry:
             else:
                 outcome = await self._run(tool, ctx, args)
         except NeedsInputError as exc:
-            log.info("tool %s needs user input: %s", name, exc)
+            log.info("tool %s needs user input", name)
+            from . import choices
+
+            if isinstance(exc, choices.ChoiceNeeded):
+                choices.offer(ctx.channel.key, exc)
             return _result(False, str(exc), needs_input=True)
         except ToolError as exc:
             log.info("tool %s refused: %s", name, exc)

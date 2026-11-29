@@ -8,7 +8,7 @@ from typing import Any, Callable
 
 from ..config import Settings
 from ..paths import app_dir
-from ..i18n import tr
+from ..i18n import language, tr
 
 log = logging.getLogger("ressy.bot")
 
@@ -58,6 +58,7 @@ class LocalBot:
             port=0,
             db_path=str(folder / "bot.db"),
             announce_first_connect=True,
+            language=language(),
             startup_sweep_delay_s=10 ** 7,
         )
 

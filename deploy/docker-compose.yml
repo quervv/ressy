@@ -1,6 +1,7 @@
 # Ressy on one VPS: the bot server + Caddy (automatic HTTPS) serving the landing page.
 #   cp ../server/.env.example ../server/.env   # then fill TELEGRAM_BOT_TOKEN (and Discord)
 #   docker compose up -d --build
+# Bot messages in English: set RESSY_LANGUAGE=en in ../server/.env (default: it).
 services:
   ressy-server:
     build: ../server

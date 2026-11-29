@@ -2215,4 +2215,18 @@ EN: dict[str, str] = {
         'screen',
     'Registro il video…':
         'Recording video…',
+    'Non ci sono riuscita.':
+        "I couldn't do it.",
+    'Va bene, lascio stare.':
+        "Okay, I'll leave it.",
+    '{name} (gruppo)':
+        '{name} (group)',
+    "Su Discord non trovo nessuna chat che inizia con «{query}»: il messaggio NON è stato inviato. Chiedi all'utente di ripetere il nome.":
+        "On Discord I can't find any chat starting with “{query}”: the message was NOT sent. Ask the user to repeat the name.",
+    'Su Discord ho trovato:\n{options}\nA chi lo mando? Dimmi il numero o il nome; se va in un gruppo dimmi quale.':
+        'On Discord I found:\n{options}\nWho should I send it to? Tell me the number or the name; if it goes to a group, tell me which one.',
+    'Non trovo più «{name}» nella ricerca di Discord: il messaggio NON è stato inviato.':
+        "I can't find “{name}” in Discord's search anymore: the message was NOT sent.",
+    'Ho cliccato «{name}» ma non sono sicura che si sia aperta la chat giusta: il messaggio NON è stato inviato.':
+        "I clicked “{name}” but I'm not sure the right chat opened: the message was NOT sent.",
 }

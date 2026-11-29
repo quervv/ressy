@@ -228,3 +228,41 @@ async def test_the_bot_belongs_to_the_first_account(env):
     discord_user = Identity(platform="discord", user_id="3003", chat_id="3003", display="Peach")
     assert await sessions.gate(discord_user) is True
     await agent.close()
+
+
+async def test_english_bot_end_to_end(env):
+    texts.set_language("en")
+    try:
+        agent = FakeAgent(env["client"])
+        await agent.connect()
+        stranger = Identity(platform="discord", user_id="2002", chat_id="2002", display="bob")
+        assert "!link CODE" in await env["sessions"].status(stranger)
+
+        await agent.send({"type": "pair_request"})
+        code_msg = await agent.expect("pair_code")
+        answer = await env["sessions"].link(MARIO, code_msg["code"])
+        assert "Linked to Ressy" in answer and "PC-Test" in answer
+        await agent.expect("linked")
+
+        assert "always" in await env["sessions"].set_voice_mode(MARIO, "always")
+        assert "Alerts on" in await env["sessions"].set_presence_alerts(MARIO, "on")
+        usage = await env["sessions"].set_presence_alerts(MARIO, "maybe")
+        assert "/notify on | off" in usage
+        status = await env["sessions"].status(MARIO)
+        assert "Linked PC" in status and "Voice replies: always" in status
+
+        await agent.close()
+        notice = await env["frontend"].wait_for(lambda r: "disconnected from the PC" in r.text)
+        assert "PC-Test" in notice.text
+        refused = await env["sessions"].handle_message(MARIO, text="open discord")
+        assert "will NOT run" in refused.text and "ago" in refused.text
+
+        again = FakeAgent(env["client"], agent.agent_id, agent.secret)
+        await again.connect()
+        back = await env["frontend"].wait_for(lambda r: "back online" in r.text)
+        assert "PC-Test" in back.text
+        await again.close(graceful=True)
+        quit_notice = await env["frontend"].wait_for(lambda r: "was closed" in r.text, timeout=1.0)
+        assert "PC-Test" in quit_notice.text
+    finally:
+        texts.set_language("it")

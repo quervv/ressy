@@ -8,7 +8,7 @@ import sys
 
 from aiohttp import web
 
-from . import __version__
+from . import __version__, texts
 from .hub import Hub
 from .sessions import SessionService
 from .settings import Settings, load_dotenv
@@ -48,6 +48,7 @@ def setup_logging(settings: Settings) -> None:
 
 
 async def serve(settings: Settings, stop: asyncio.Event, ready: "asyncio.Future[int] | None" = None) -> None:
+    texts.set_language(settings.language)
     store = await Store.open(settings.db_path)
     hub = Hub(store, settings)
     sessions = SessionService(hub, store, settings)

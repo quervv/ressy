@@ -232,6 +232,10 @@ class Updater(QObject):
         copy_payload(folder, lambda pct: self.step.emit(tr("Copio i file…"), 15 + int(75 * pct)))
         size = sum(f.stat().st_size for f in folder.rglob("*") if f.is_file()) // 1024
         install.register_uninstall(folder, size)
+        try:
+            install.use_native_host(folder)
+        except Exception:
+            traceback.print_exc()
         self.step.emit(tr("Fatto: riavvio Ressy…"), 100)
 
 
@@ -336,6 +340,7 @@ class Installer(QObject):
             cfg.telegram_token = plan["server_tokens"]["telegram_token"]
             cfg.discord_token = plan["server_tokens"]["discord_token"]
             cfg.port = plan["port"]
+            cfg.language = plan["server_language"]
             cfg.save()
         if plan["app"]:
             settings = Settings.load()
@@ -778,6 +783,7 @@ class Setup(Backdrop):
             "desktop": self.desktop.isChecked(), "autostart": self.autostart.isChecked(),
             "port": int(self.port.value()), "remote": {}, "server_tokens": {},
             "brain": {}, "speech": {}, "download": "", "language": {},
+            "server_language": i18n.language(),
         }
         if app:
             plan["language"] = self._language_values()

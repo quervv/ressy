@@ -5,6 +5,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Mapping
 
+from .texts import normalize_language
+
 
 def load_dotenv(path: str | os.PathLike[str] = ".env") -> None:
     file = Path(path)
@@ -79,6 +81,7 @@ class Settings:
     trust_proxy: bool = False
     log_level: str = "INFO"
     announce_first_connect: bool = False
+    language: str = "it"
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> "Settings":
@@ -103,6 +106,7 @@ class Settings:
             trust_proxy=_get_bool(env, "RESSY_TRUST_PROXY", False),
             log_level=(env.get("LOG_LEVEL", "INFO").strip() or "INFO").upper(),
             announce_first_connect=_get_bool(env, "RESSY_ANNOUNCE_FIRST_CONNECT", False),
+            language=normalize_language(env.get("RESSY_LANGUAGE")),
         )
         return settings
 

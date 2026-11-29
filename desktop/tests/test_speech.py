@@ -113,3 +113,22 @@ def test_split_for_speech_starts_short():
     assert len(chunks) > 2
     assert len(chunks[0]) <= 120
     assert " ".join(chunks).replace("  ", " ") == text
+
+
+def test_short_commands_use_a_smaller_whisper_window():
+    from ressy.speech.local_stt import audio_ctx_for
+
+    assert audio_ctx_for(2.0) == 768
+    assert audio_ctx_for(6.4) == 768
+    assert 768 < audio_ctx_for(20.0) < 1500
+    assert audio_ctx_for(28.0) == 0
+    assert audio_ctx_for(300.0) == 0
+
+
+def test_split_name_before_a_command_still_wakes():
+    from ressy.speech.wake import loose_wake
+
+    match = loose_wake("re si, scrivi su discord a Marco che arrivo")
+    assert match.matched and match.remainder == "scrivi su discord a Marco che arrivo"
+    assert not loose_wake("apri spotify e alza il volume per favore").matched
+    assert not loose_wake("ciao come stai oggi ressy").matched

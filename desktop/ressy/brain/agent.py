@@ -8,6 +8,7 @@ from typing import Any, Callable
 
 from ..config import Settings
 from ..i18n import tr
+from ..tools import choices
 from ..tools.registry import Attachment, Channel, ToolContext, ToolRegistry
 from . import planner, quick
 from .memory import Memory
@@ -71,6 +72,12 @@ LOOKING = frozenset({
     "api_usage", "find_files", "read_webpage", "read_discord_chat", "clipboard",
 })
 DATA_TOOLS = LOOKING | frozenset({"weather", "web_answer", "notes", "system_control", "run_python", "run_powershell"})
+_GATED = {
+    "edit_video": re.compile(r"video|clip|montag|mont[ao]\b|registra|capcut|davinci|premiere|sottotitol|b-?roll|edit|film|reel|tiktok|short", re.I),
+    "record_video": re.compile(r"video|clip|registra|record|webcam|schermo|screen|capcut|film|reel|tiktok|short", re.I),
+    "call_phone": re.compile(r"chiam|telefon|squill|cellulare|smartphone|phone|call|ring|avvis|urgent|wi-?fi", re.I),
+}
+NEEDS_WORDING = DATA_TOOLS - frozenset({"system_control"})
 PREPARING = frozenset({"open_app", "focus_app", "open_url", "open_folder", "window_action"})
 ONCE = frozenset({"send_discord_message", "compose_email"})
 _OPENING = re.compile(
@@ -205,6 +212,10 @@ class Brain:
     ) -> TurnResult:
         ctx = ToolContext(channel=channel, services=self.services)
         turn = _Turn(ctx=ctx, on_tool=on_tool)
+        chosen = await self._answer_choice(text, ctx, on_tool)
+        if chosen is not None:
+            self.memory.add(channel.key, text, chosen)
+            return self._result(chosen, ctx)
         if planner.looks_compound(text):
             steps = await self._plan(text)
             if len(steps) > 1:
@@ -220,6 +231,27 @@ class Brain:
         answer = await self._converse(self._messages(channel, text), turn, user_text=text)
         self.memory.add(channel.key, text, answer)
         return self._result(answer, ctx)
+
+    async def _answer_choice(self, text: str, ctx: ToolContext,
+                             on_tool: Callable[[str], None] | None) -> str | None:
+        offered = choices.pending(ctx.channel.key)
+        if offered is None:
+            return None
+        index = choices.pick(text, offered.options)
+        choices.clear(ctx.channel.key)
+        if index is None:
+            return None
+        if index == choices.CANCEL:
+            return choices.cancelled_text()
+        args = {**offered.args, "_choice": offered.options[index]}
+        if on_tool is not None:
+            try:
+                on_tool(offered.tool)
+            except Exception:
+                log.debug("on_tool callback failed", exc_info=True)
+        data = _parse(await self.registry.invoke(offered.tool, args, ctx))
+        said = str(data.get("esito") if data.get("ok") else data.get("errore") or "")
+        return said or (tr("Fatto.") if data.get("ok") else tr("Non ci sono riuscita."))
 
     def _result(self, answer: str, ctx: ToolContext) -> TurnResult:
         return TurnResult(
@@ -268,6 +300,9 @@ class Brain:
 
     def _tools_for(self, target_text: str, channel: Channel) -> list[dict[str, Any]]:
         tools = self.registry.schemas(channel)
+        recent = " ".join(str(m.get("content") or "") for m in self.memory.history(channel.key)[-4:])
+        about = f"{target_text} {recent}"
+        tools = [t for t in tools if not (gate := _GATED.get((t.get("function") or {}).get("name", ""))) or gate.search(about)]
         if self._on_pc() and not _wants_screenshot(target_text):
             tools = [t for t in tools if (t.get("function") or {}).get("name") != "take_screenshot"]
         return tools
@@ -320,6 +355,10 @@ class Brain:
             asked = next((c.text for c in ran if c.ran and c.needs_input and c.text), "")
             if asked:
                 return asked
+            done = [c for c in ran if c.ran]
+            if (done and all(c.ok and c.text for c in done) and not ({c.name for c in done} & NEEDS_WORDING)
+                    and self._step_finished(user_text, done)):
+                return " ".join(quick.spoken(c.name, c.text) for c in done)
             log.debug("step %d done with %d tool call(s) on %s", step + 1, len(calls), result.model)
 
         if answer is None:

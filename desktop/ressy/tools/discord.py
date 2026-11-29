@@ -210,8 +210,17 @@ def _result_rows(lines: list[screen.Line], query_text: str) -> list[screen.Line]
                 break
     if search_y is None:
         return None
+    search_x = next((line.box[0] for line in lines if line.box[3] == search_y), None)
     min_len = 1 if len(_clean_name(query_text)) <= 1 else 2
-    rows = [line for line in lines if line.box[1] > search_y + 4 and len(_clean_name(line.text)) >= min_len]
+    rows: list[screen.Line] = []
+    for line in sorted(lines, key=lambda ln: ln.box[1]):
+        if line.box[1] <= search_y + 4 or len(_clean_name(line.text)) < min_len:
+            continue
+        if _TIP.match(line.text.strip()):
+            break
+        if search_x is not None and line.box[0] < search_x - 60:
+            continue
+        rows.append(line)
     return rows[:8]
 
 
@@ -233,6 +242,8 @@ def pick_result(lines: list[screen.Line], recipient: str, query_text: str) -> tu
             return 0.55, ((x0 + x1) // 2, (y0 + y1) // 2), row.text
     return None
 
+
+_TIP = re.compile(r"^(?:suggerimento|protip|pro tip|consiglio|tip)\b", re.IGNORECASE)
 
 _SWITCHER_HEADERS = (
     "cerca", "search", "suggerimento", "protip", "consiglio", "messaggi diretti", "direct messages",
@@ -399,6 +410,100 @@ def _open_chat(window: winapi.Window, recipient: str, kind: str) -> str:
     )
 
 
+MAX_CHOICES = 6
+CHOOSE_CHATS = False
+
+
+def search_prefix(recipient: str, kind: str) -> str:
+    words = _clean_name(recipient).split()
+    head = words[0] if words else recipient.strip()
+    head = head[:4] if len(head) > 4 else head
+    return ("#" + head) if kind == "channel" else head
+
+
+def row_label(line: screen.Line) -> str:
+    words = sorted(line.words, key=lambda w: w.x)
+    if not words:
+        return _clean_name(line.text)
+    height = max(1, max(w.h for w in words))
+    parts: list[list[str]] = [[words[0].text]]
+    for prev, word in zip(words, words[1:]):
+        gap = word.x - (prev.x + prev.w)
+        if gap > height * 0.9 and len(parts) < 2:
+            parts.append([])
+        parts[-1].append(word.text)
+    name = _clean_name(" ".join(parts[0]))
+    if "," in name:
+        return tr("{name} (gruppo)").format(name=name)
+    if len(parts) > 1:
+        return f"{name} ({' '.join(parts[1])})"
+    return name
+
+
+def label_name(label: str) -> str:
+    return re.sub(r"\s*\([^)]*\)\s*$", "", label).strip()
+
+
+def _switcher_rows(window: winapi.Window, query: str) -> list[screen.Line]:
+    hwnd = window.hwnd
+    for attempt in range(3):
+        winapi.tap(winapi.VK["esc"])
+        time.sleep(0.15)
+        winapi.hotkey(winapi.VK["ctrl"], winapi.VK["k"])
+        time.sleep(0.7)
+        winapi.type_text(query)
+        time.sleep(1.2)
+        if winapi.foreground_window() != hwnd:
+            raise ToolError(tr("Discord ha perso il focus mentre cercavo la chat: messaggio NON inviato."))
+        lines = _read(_overlay_region(hwnd))
+        rows = _result_rows(lines, query)
+        if rows is not None:
+            return [row for row in rows if _looks_like_a_name(row.text)]
+        if attempt < 2:
+            _clear_switcher()
+            time.sleep(1.8)
+            winapi.focus_window(hwnd)
+    return []
+
+
+def _choose_chat(window: winapi.Window, recipient: str, kind: str, args: dict) -> None:
+    query = args.get("_query") or search_prefix(recipient, kind)
+    rows = _switcher_rows(window, query)
+    labels = [row_label(row) for row in rows][:MAX_CHOICES]
+    chosen = str(args.get("_choice") or "")
+    if not chosen:
+        if not labels:
+            _clear_switcher()
+            raise _Stuck(tr("Su Discord non trovo nessuna chat che inizia con «{query}»: il messaggio NON è stato inviato. "
+                            "Chiedi all'utente di ripetere il nome.").format(query=query))
+        if len(labels) == 1 and _names_match(label_name(labels[0]), recipient):
+            chosen = labels[0]
+        else:
+            _clear_switcher()
+            from .choices import ChoiceNeeded, numbered
+
+            raise ChoiceNeeded(
+                tr("Su Discord ho trovato:\n{options}\nA chi lo mando? Dimmi il numero o il nome; se va in un gruppo dimmi quale.").format(
+                    options=numbered(labels)),
+                tool="send_discord_message", args={**args, "_query": query}, options=labels,
+            )
+    try:
+        index = labels.index(chosen)
+    except ValueError:
+        found = screen.find_text(rows, label_name(chosen), threshold=0.85)
+        index = rows.index(found[1]) if found is not None else -1
+    if index < 0:
+        _clear_switcher()
+        raise ToolError(tr("Non trovo più «{name}» nella ricerca di Discord: il messaggio NON è stato inviato.").format(name=label_name(chosen)))
+    title_before = winapi.window_title(window.hwnd)
+    x, y = rows[index].center
+    log.info("discord switcher: clicking choice %d", index + 1)
+    winapi.click(x, y)
+    if not _wait_confirmed(window.hwnd, title_before, label_name(chosen), kind, True, rows[index].text):
+        raise _Stuck(tr("Ho cliccato «{name}» ma non sono sicura che si sia aperta la chat giusta: il messaggio NON è stato inviato.").format(
+            name=label_name(chosen)))
+
+
 def _ensure_discord_ready(ctx: ToolContext) -> winapi.Window:
     if sys.platform != "win32":
         window = _main_window()
@@ -467,6 +572,8 @@ def send_discord_message(ctx: ToolContext, args: dict) -> str:
     if kind == "current":
         winapi.tap(winapi.VK["esc"])
         time.sleep(0.15)
+    elif CHOOSE_CHATS and screen.ocr_available():
+        _choose_chat(window, recipient, kind, args)
     else:
         _open_chat(window, recipient, kind)
 
@@ -483,8 +590,8 @@ def send_discord_message(ctx: ToolContext, args: dict) -> str:
     time.sleep(0.4)
     target = _chat_name(winapi.window_title(window.hwnd))
     if not target or target.lower() in ("discord", "discord canary", "discord ptb"):
-        target = recipient or tr("la chat aperta")
-    if kind == "user":
+        target = label_name(str(args.get("_choice") or "")) or recipient or tr("la chat aperta")
+    if kind == "user" and not args.get("_choice"):
         remember_contact(_clean_name(target.split(" | ")[0]) if target.startswith("@") else recipient)
     return tr("Messaggio inviato su Discord a {target}.").format(target=target)
 
