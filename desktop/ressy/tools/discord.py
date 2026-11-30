@@ -191,7 +191,7 @@ def _clean_name(text: str) -> str:
     return _TARGET_WRAPPER.sub("", cleaned).strip()
 
 
-def _result_rows(lines: list[screen.Line], query_text: str) -> list[screen.Line] | None:
+def _result_rows(lines: list[screen.Line], query_text: str, centre: int | None = None) -> list[screen.Line] | None:
     search_y = None
     for q_cand in (query_text, query_text.lstrip("#@")):
         target_norm = normalize(q_cand)
@@ -219,6 +219,8 @@ def _result_rows(lines: list[screen.Line], query_text: str) -> list[screen.Line]
         if _TIP.match(line.text.strip()):
             break
         if search_x is not None and line.box[0] < search_x - 60:
+            continue
+        if search_x is not None and centre is not None and line.box[0] > 2 * centre - search_x + 60:
             continue
         rows.append(line)
     return rows[:8]
@@ -411,7 +413,7 @@ def _open_chat(window: winapi.Window, recipient: str, kind: str) -> str:
 
 
 MAX_CHOICES = 6
-CHOOSE_CHATS = False
+CHOOSE_CHATS = True
 
 
 def search_prefix(recipient: str, kind: str) -> str:
@@ -437,6 +439,10 @@ def row_label(line: screen.Line) -> str:
         return tr("{name} (gruppo)").format(name=name)
     if len(parts) > 1:
         return f"{name} ({' '.join(parts[1])})"
+    tokens = name.split()
+    if len(tokens) > 1 and re.fullmatch(r"[a-z0-9._]{3,}", tokens[-1]) and (
+            re.search(r"[._0-9]", tokens[-1]) or tokens[-1] == tokens[0].lower()):
+        return f"{' '.join(tokens[:-1])} ({tokens[-1]})"
     return name
 
 
@@ -456,7 +462,8 @@ def _switcher_rows(window: winapi.Window, query: str) -> list[screen.Line]:
         if winapi.foreground_window() != hwnd:
             raise ToolError(tr("Discord ha perso il focus mentre cercavo la chat: messaggio NON inviato."))
         lines = _read(_overlay_region(hwnd))
-        rows = _result_rows(lines, query)
+        left, _top, right, _bottom = winapi.window_rect(hwnd)
+        rows = _result_rows(lines, query, (left + right) // 2)
         if rows is not None:
             return [row for row in rows if _looks_like_a_name(row.text)]
         if attempt < 2:
@@ -466,42 +473,72 @@ def _switcher_rows(window: winapi.Window, query: str) -> list[screen.Line]:
     return []
 
 
-def _choose_chat(window: winapi.Window, recipient: str, kind: str, args: dict) -> None:
-    query = args.get("_query") or search_prefix(recipient, kind)
-    rows = _switcher_rows(window, query)
-    labels = [row_label(row) for row in rows][:MAX_CHOICES]
-    chosen = str(args.get("_choice") or "")
-    if not chosen:
-        if not labels:
-            _clear_switcher()
-            raise _Stuck(tr("Su Discord non trovo nessuna chat che inizia con «{query}»: il messaggio NON è stato inviato. "
-                            "Chiedi all'utente di ripetere il nome.").format(query=query))
-        if len(labels) == 1 and _names_match(label_name(labels[0]), recipient):
-            chosen = labels[0]
-        else:
-            _clear_switcher()
-            from .choices import ChoiceNeeded, numbered
+def _label_names(label: str) -> list[str]:
+    found = re.search(r"\(([^)]*)\)\s*$", label)
+    return [label_name(label)] + ([found.group(1)] if found else [])
 
-            raise ChoiceNeeded(
-                tr("Su Discord ho trovato:\n{options}\nA chi lo mando? Dimmi il numero o il nome; se va in un gruppo dimmi quale.").format(
-                    options=numbered(labels)),
-                tool="send_discord_message", args={**args, "_query": query}, options=labels,
-            )
-    try:
-        index = labels.index(chosen)
-    except ValueError:
-        found = screen.find_text(rows, label_name(chosen), threshold=0.85)
-        index = rows.index(found[1]) if found is not None else -1
-    if index < 0:
-        _clear_switcher()
-        raise ToolError(tr("Non trovo più «{name}» nella ricerca di Discord: il messaggio NON è stato inviato.").format(name=label_name(chosen)))
+
+def _matching(labels: list[str], recipient: str) -> list[int]:
+    hits = [i for i, label in enumerate(labels) if any(_names_match(n, recipient) for n in _label_names(label))]
+    exact = [i for i in hits if any(normalize(n) == normalize(recipient) for n in _label_names(labels[i]))]
+    return exact if len(exact) == 1 else hits
+
+
+def _open_row(window: winapi.Window, rows: list[screen.Line], index: int, name: str, kind: str) -> None:
     title_before = winapi.window_title(window.hwnd)
-    x, y = rows[index].center
-    log.info("discord switcher: clicking choice %d", index + 1)
-    winapi.click(x, y)
-    if not _wait_confirmed(window.hwnd, title_before, label_name(chosen), kind, True, rows[index].text):
-        raise _Stuck(tr("Ho cliccato «{name}» ma non sono sicura che si sia aperta la chat giusta: il messaggio NON è stato inviato.").format(
-            name=label_name(chosen)))
+    if index == 0:
+        log.info("discord switcher: first result, Enter")
+        winapi.tap(winapi.VK["enter"])
+    else:
+        x, y = rows[index].center
+        log.info("discord switcher: clicking result %d", index + 1)
+        winapi.click(x, y)
+    if not _wait_confirmed(window.hwnd, title_before, name, kind, True, rows[index].text):
+        winapi.tap(winapi.VK["esc"])
+        raise _Stuck(tr("Ho scelto «{name}» ma non sono sicura che si sia aperta la chat giusta: il messaggio NON è stato inviato.").format(name=name))
+
+
+def _choose_chat(window: winapi.Window, recipient: str, kind: str, args: dict) -> None:
+    from .choices import ChoiceNeeded, numbered
+
+    marker = "#" if kind == "channel" else ""
+    chosen = str(args.get("_choice") or "")
+    if chosen:
+        query = str(args.get("_query") or marker + recipient)
+        rows = _switcher_rows(window, query)
+        labels = [row_label(row) for row in rows]
+        index = labels.index(chosen) if chosen in labels else (_matching(labels, label_name(chosen)) or [-1])[0]
+        if index < 0:
+            _clear_switcher()
+            raise ToolError(tr("Non trovo più «{name}» nella ricerca di Discord: il messaggio NON è stato inviato.").format(name=label_name(chosen)))
+        _open_row(window, rows, index, label_name(labels[index]), kind)
+        return
+
+    query = marker + recipient
+    rows = _switcher_rows(window, query)
+    labels = [row_label(row) for row in rows]
+    hits = _matching(labels, recipient)
+    if len(hits) == 1:
+        _open_row(window, rows, hits[0], label_name(labels[hits[0]]), kind)
+        return
+    if not hits:
+        short = marker + search_prefix(recipient, kind).lstrip("#")
+        if short.lower() != query.lower():
+            _clear_switcher()
+            query = short
+            rows = _switcher_rows(window, query)
+            labels = [row_label(row) for row in rows]
+    if not labels:
+        _clear_switcher()
+        raise _Stuck(tr("Su Discord non trovo nessuna chat che inizia con «{query}»: il messaggio NON è stato inviato. "
+                        "Chiedi all'utente di ripetere il nome.").format(query=query))
+    _clear_switcher()
+    options = labels[:MAX_CHOICES]
+    raise ChoiceNeeded(
+        tr("Su Discord ho trovato:\n{options}\nA chi lo mando? Dimmi il numero o il nome; se va in un gruppo dimmi quale.").format(
+            options=numbered(options)),
+        tool="send_discord_message", args={**args, "_query": query}, options=options,
+    )
 
 
 def _ensure_discord_ready(ctx: ToolContext) -> winapi.Window:

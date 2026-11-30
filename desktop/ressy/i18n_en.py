@@ -2227,6 +2227,6 @@ EN: dict[str, str] = {
         'On Discord I found:\n{options}\nWho should I send it to? Tell me the number or the name; if it goes to a group, tell me which one.',
     'Non trovo più «{name}» nella ricerca di Discord: il messaggio NON è stato inviato.':
         "I can't find “{name}” in Discord's search anymore: the message was NOT sent.",
-    'Ho cliccato «{name}» ma non sono sicura che si sia aperta la chat giusta: il messaggio NON è stato inviato.':
-        "I clicked “{name}” but I'm not sure the right chat opened: the message was NOT sent.",
+    'Ho scelto «{name}» ma non sono sicura che si sia aperta la chat giusta: il messaggio NON è stato inviato.':
+        "I chose “{name}” but I'm not sure the right chat opened: the message was NOT sent.",
 }

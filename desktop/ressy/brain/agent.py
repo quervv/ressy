@@ -75,7 +75,7 @@ DATA_TOOLS = LOOKING | frozenset({"weather", "web_answer", "notes", "system_cont
 _GATED = {
     "edit_video": re.compile(r"video|clip|montag|mont[ao]\b|registra|capcut|davinci|premiere|sottotitol|b-?roll|edit|film|reel|tiktok|short", re.I),
     "record_video": re.compile(r"video|clip|registra|record|webcam|schermo|screen|capcut|film|reel|tiktok|short", re.I),
-    "call_phone": re.compile(r"chiam|telefon|squill|cellulare|smartphone|phone|call|ring|avvis|urgent|wi-?fi", re.I),
+    "call_phone": re.compile(r"chiam|telefon|squill|cellulare|smartphone|phone|call|ring|avvis|urgent", re.I),
 }
 NEEDS_WORDING = DATA_TOOLS - frozenset({"system_control"})
 PREPARING = frozenset({"open_app", "focus_app", "open_url", "open_folder", "window_action"})

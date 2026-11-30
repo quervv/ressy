@@ -806,20 +806,8 @@ def test_ram_av_cleanup_calling_mic_dsp_and_video_overhaul(settings, tmp_path, m
     res = asyncio.run(calls.call_phone(ctx, {"platform": "telegram", "recipient": "@marco_test", "reason": "Appuntamento"}))
     assert "Chiamo @marco_test" in res and called == [("telegram", "@marco_test", "")]
 
-    monkeypatch.setattr(calls, "discover_lan_devices", lambda: [{"ip": "192.168.1.3", "name": "POCO-X6-5G", "mac": "aa:bb:cc"}])
     qw = quick.match("chiamami in wifi")
-    assert qw is not None and qw.tool == "call_phone" and qw.args["platform"] == "wifi"
-    with pytest.raises(Exception) as exc_wifi:
-        asyncio.run(calls.call_phone(ctx, {"platform": "wifi"}))
-    assert "POCO-X6-5G" in str(exc_wifi.value) and "192.168.1.3" in str(exc_wifi.value)
-    wifi_ok = asyncio.run(calls.call_phone(ctx, {"platform": "wifi", "recipient": "Poco X6"}))
-    assert "POCO-X6-5G" in wifi_ok and "http://" in wifi_ok
-    wifi_fuzzy = asyncio.run(calls.call_phone(ctx, {"platform": "wifi", "recipient": "poco xz 5g"}))
-    assert "POCO-X6-5G" in wifi_fuzzy and "http://" in wifi_fuzzy
-    wifi_spoken = asyncio.run(calls.call_phone(ctx, {"platform": "wifi", "recipient": "poco trattino altro x6 5G"}))
-    assert "POCO-X6-5G" in wifi_spoken and "http://" in wifi_spoken
-    wifi_ip = asyncio.run(calls.call_phone(ctx, {"platform": "wifi", "recipient": "POCO-X6-5G 192.168.1.3"}))
-    assert "POCO-X6-5G" in wifi_ip and "http://" in wifi_ip
+    assert qw is None or qw.args.get("platform") != "wifi"
 
     notified: list[dict] = []
 

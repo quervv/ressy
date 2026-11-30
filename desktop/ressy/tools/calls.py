@@ -182,238 +182,9 @@ def _call_via_telegram(ctx: ToolContext, target: str) -> str:
     return tr("Sto chiamando {target} su Telegram!").format(target=target or tr("la chat aperta"))
 
 
-def _local_lan_ip() -> str:
-    import socket
-
-    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    try:
-        s.connect(("192.168.1.1", 80))
-        return str(s.getsockname()[0])
-    except OSError:
-        try:
-            return socket.gethostbyname(socket.gethostname())
-        except OSError:
-            return "127.0.0.1"
-    finally:
-        s.close()
-
-
-def discover_lan_devices(max_items: int = 12) -> list[dict[str, str]]:
-    import concurrent.futures
-    import socket
-
-    local_ip = _local_lan_ip()
-    prefix = ".".join(local_ip.split(".")[:3]) if local_ip.count(".") == 3 else ""
-
-    if prefix and not local_ip.startswith("127."):
-        def _probe(ip: str) -> None:
-            sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-            sock.settimeout(0.08)
-            try:
-                sock.connect((ip, 80))
-            except OSError:
-                pass
-            finally:
-                sock.close()
-
-        with concurrent.futures.ThreadPoolExecutor(max_workers=32) as pool:
-            list(pool.map(_probe, [f"{prefix}.{i}" for i in range(1, 255)], timeout=1.5))
-
-    devices: list[dict[str, str]] = []
-    seen_ips: set[str] = set()
-    try:
-        cmd = ["arp", "-a"]
-        kwargs: dict[str, Any] = {"capture_output": True, "timeout": 5}
-        if sys.platform == "win32":
-            kwargs["creationflags"] = CREATE_NO_WINDOW
-        res = subprocess.run(cmd, **kwargs)
-        out = res.stdout.decode("utf-8", errors="replace")
-        for line in out.splitlines():
-            m = re.search(r"(\d{1,3}(?:\.\d{1,3}){3})\s+([0-9a-fA-F:-]{11,17}|[0-9a-fA-F:]{11,17})", line)
-            if not m:
-                continue
-            ip, mac = m.group(1), m.group(2)
-            if ip == local_ip or ip in seen_ips or ip.startswith(("224.", "239.", "255.", "127.")):
-                continue
-            if ip.endswith(".255") or mac.lower() in ("ff-ff-ff-ff-ff-ff", "ff:ff:ff:ff:ff:ff"):
-                continue
-            seen_ips.add(ip)
-            name = ""
-            try:
-                host, _, _ = socket.gethostbyaddr(ip)
-                if host and host != ip:
-                    name = host.split(".")[0]
-            except OSError:
-                pass
-            devices.append({"ip": ip, "name": name or ip, "mac": mac})
-            if len(devices) >= max_items:
-                break
-    except Exception:
-        log.debug("LAN device discovery failed", exc_info=True)
-    return devices
-
-
-_WIFI_CALL_HTML = """<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Ressy Wi-Fi Call</title><style>
-body{margin:0;background:#0e1017;color:#f4f6fb;font-family:system-ui,sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh}
-.card{background:#181b26;border:1px solid #2b3248;border-radius:22px;padding:26px;max-width:390px;width:90%;text-align:center;box-shadow:0 16px 40px #0008}
-h2{margin:0 0 8px;color:#3cebff}p{color:#b7c0d8;line-height:1.45}.row{display:flex;gap:10px;margin-top:14px}
-button{flex:1;padding:12px 14px;border:0;border-radius:12px;font-weight:700;cursor:pointer;font-size:15px}
-.ans{background:#4df0b5;color:#0b1314}.send{background:#3cebff;color:#08131a}
-input{width:100%;box-sizing:border-box;padding:11px 13px;border-radius:12px;border:1px solid #303952;background:#10131c;color:#fff;margin-top:14px;font-size:15px}
-.badge{display:inline-block;padding:5px 12px;border-radius:999px;background:#1f3b36;color:#4df0b5;font-weight:600;margin-top:10px;font-size:13px}
-</style></head><body><div class="card"><h2>Ressy Wi-Fi Call</h2><p id="msg">CONN</p>
-<div class="badge" id="st">In attesa di risposta…</div>
-<div class="row"><button class="ans" onclick="answerCall()">Rispondi e ascolta</button></div>
-<input id="txt" placeholder="Scrivi qui per parlare sul PC…" onkeydown="if(event.key==='Enter')sendMsg()">
-<div class="row"><button class="send" onclick="sendMsg()">Invia al PC</button></div>
-<audio id="aud" preload="auto"></audio></div>
-<script>
-let ring=null;
-function answerCall(){
-  document.getElementById('st').textContent='Connesso su Wi-Fi locale';
-  const a=document.getElementById('aud'); a.src='/audio'; a.play().catch(()=>{});
-}
-async function sendMsg(){
-  const el=document.getElementById('txt'); const v=el.value.trim(); if(!v) return; el.value='';
-  await fetch('/reply',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:v})});
-  document.getElementById('st').textContent='Inviato al PC: '+v;
-}
-</script></body></html>"""
-
-_WIFI_SERVER_LOCK = __import__("threading").Lock()
-_WIFI_SERVER_URL = ""
-_WIFI_CALL_STATE: dict[str, Any] = {"reason": "Chiamata Wi-Fi attiva con Ressy", "audio": b"", "speaker": None, "loop": None}
-
-
-def _ensure_wifi_call_endpoint(reason: str, speaker: Any = None, audio_bytes: bytes = b"", loop: Any = None) -> str:
-    import http.server
-    import json
-    import threading
-
-    global _WIFI_SERVER_URL
-    with _WIFI_SERVER_LOCK:
-        _WIFI_CALL_STATE["reason"] = reason or "Chiamata Wi-Fi attiva con Ressy"
-        _WIFI_CALL_STATE["audio"] = audio_bytes
-        if speaker is not None:
-            _WIFI_CALL_STATE["speaker"] = speaker
-        if loop is not None:
-            _WIFI_CALL_STATE["loop"] = loop
-        if _WIFI_SERVER_URL:
-            return _WIFI_SERVER_URL
-
-        class Handler(http.server.BaseHTTPRequestHandler):
-            def do_GET(self) -> None:
-                if self.path.startswith("/audio"):
-                    data = _WIFI_CALL_STATE.get("audio") or b""
-                    self.send_response(200 if data else 204)
-                    if data:
-                        self.send_header("Content-Type", "audio/ogg")
-                        self.send_header("Content-Length", str(len(data)))
-                    self.end_headers()
-                    if data:
-                        self.wfile.write(data)
-                    return
-                html = _WIFI_CALL_HTML.replace("CONN", str(_WIFI_CALL_STATE["reason"])).encode("utf-8")
-                self.send_response(200)
-                self.send_header("Content-Type", "text/html; charset=utf-8")
-                self.send_header("Content-Length", str(len(html)))
-                self.end_headers()
-                self.wfile.write(html)
-
-            def do_POST(self) -> None:
-                if self.path.startswith("/reply"):
-                    length = int(self.headers.get("Content-Length") or 0)
-                    raw_body = self.rfile.read(min(length, 4096)).decode("utf-8", errors="replace")
-                    try:
-                        text = str(json.loads(raw_body).get("text") or "").strip()
-                    except ValueError:
-                        text = raw_body.strip()
-                    sp = _WIFI_CALL_STATE.get("speaker")
-                    lp = _WIFI_CALL_STATE.get("loop")
-                    if text and sp is not None and lp is not None:
-                        asyncio.run_coroutine_threadsafe(sp.speak(text), lp)
-                    self.send_response(200)
-                    self.end_headers()
-                    self.wfile.write(b"ok")
-                    return
-                self.send_response(404)
-                self.end_headers()
-
-            def log_message(self, format: str, *args: Any) -> None:
-                return
-
-        srv = http.server.ThreadingHTTPServer(("0.0.0.0", 0), Handler)
-        port = srv.server_address[1]
-        t = threading.Thread(target=srv.serve_forever, daemon=True)
-        t.start()
-        _WIFI_SERVER_URL = f"http://{_local_lan_ip()}:{port}/"
-        return _WIFI_SERVER_URL
-
-
-def _match_lan_device(clean: str, devices: list[dict[str, str]]) -> dict[str, str] | None:
-    from ..speech.textnorm import normalize, similarity
-
-    ip_match = re.search(r"\b(\d{1,3}(?:\.\d{1,3}){3})\b", clean)
-    if ip_match:
-        ip_found = ip_match.group(1)
-        by_ip = next((d for d in devices if d["ip"] == ip_found), None)
-        return by_ip or {"ip": ip_found, "name": ip_found, "mac": ""}
-
-    if clean.isdigit() and 1 <= int(clean) <= len(devices):
-        return devices[int(clean) - 1]
-
-    spoken_clean = re.sub(r"\b(?:trattino|altro|dash|meno|spazio|punto|numero)\b", " ", clean, flags=re.IGNORECASE)
-    q_norm = normalize(spoken_clean).replace(" ", "")
-    best: tuple[float, dict[str, str]] | None = None
-    for d in devices:
-        d_norm = normalize(d["name"]).replace(" ", "")
-        if q_norm and (q_norm in d_norm or d_norm in q_norm):
-            return d
-        score = similarity(q_norm, d_norm)
-        if best is None or score > best[0]:
-            best = (score, d)
-    if best is not None and best[0] >= 0.55:
-        return best[1]
-    return None
-
-
-def _call_via_wifi(ctx: ToolContext, target: str, reason: str, audio_bytes: bytes = b"", loop: Any = None) -> tuple[str, str]:
-    devices = discover_lan_devices()
-    clean = (target or "").strip()
-    if not clean:
-        if not devices:
-            raise NeedsInputError(
-                tr("Non vedo altri dispositivi attivi sulla rete Wi-Fi al momento. Dimmi l'IP o il nome del dispositivo da chiamare.")
-            )
-        listing = "\n".join(
-            f"{i + 1}. {d['name']} ({d['ip']})" if d["name"] != d["ip"] else f"{i + 1}. {d['ip']}"
-            for i, d in enumerate(devices)
-        )
-        raise NeedsInputError(
-            tr("Quale dispositivo devo scegliere della tua rete?\n{devices}").format(devices=listing)
-        )
-
-    chosen = _match_lan_device(clean, devices)
-    if chosen is None:
-        if devices:
-            listing = "\n".join(f"{i + 1}. {d['name']} ({d['ip']})" for i, d in enumerate(devices))
-            raise NeedsInputError(
-                tr("Non trovo «{target}» sulla rete. Quale dispositivo devo scegliere della tua rete?\n{devices}").format(
-                    target=clean, devices=listing
-                )
-            )
-        raise NeedsInputError(tr("Non trovo il dispositivo «{target}» sulla rete Wi-Fi.").format(target=clean))
-
-    speaker = getattr(ctx.services, "speaker", None) if ctx.services else None
-    call_url = _ensure_wifi_call_endpoint(reason, speaker=speaker, audio_bytes=audio_bytes, loop=loop)
-    label = f"{chosen['name']} ({chosen['ip']})" if chosen["name"] != chosen["ip"] else chosen["ip"]
-    return tr("Chiamata Wi-Fi avviata verso {device}! Apri sul dispositivo: {url}").format(device=label, url=call_url), call_url
-
-
 def _choose_platform(ctx: ToolContext, wanted: str) -> str:
     w = (wanted or "auto").strip().lower()
-    if w in ("discord", "telegram", "wifi"):
+    if w in ("discord", "telegram"):
         return w
     settings = getattr(ctx.services, "settings", None) if ctx.services else None
     if settings is not None:
@@ -503,24 +274,6 @@ async def call_phone(ctx: ToolContext, args: dict) -> str:
     speaker = getattr(ctx.services, "speaker", None) if ctx.services else None
     has_remote_links = bool(remote is not None and getattr(remote, "links", None))
 
-    if platform == "wifi":
-        spoken_text = reason or tr("Chiamata Wi-Fi da Ressy sul tuo PC!")
-        voice_data = b""
-        if speaker is not None and hasattr(speaker, "voice_note"):
-            try:
-                note = await speaker.voice_note(spoken_text)
-                if note:
-                    voice_data = note[0]
-            except Exception:
-                pass
-        loop = asyncio.get_running_loop()
-        msg, call_url = await asyncio.to_thread(_call_via_wifi, ctx, raw_recipient, spoken_text, voice_data, loop)
-        if has_remote_links:
-            sent = await _send_urgent_remote_alert(ctx, "auto", f"{spoken_text}\n{call_url}")
-            if sent:
-                return msg + " " + tr("Ti ho inviato anche la notifica con il link sul telefono.")
-        return msg
-
     if not target and has_remote_links:
         alert_text = reason or tr("Chiamata da Ressy sul tuo PC!")
         sent = await _send_urgent_remote_alert(ctx, platform, alert_text)
@@ -569,11 +322,11 @@ async def call_phone(ctx: ToolContext, args: dict) -> str:
 TOOLS = [
     Tool(
         "call_phone",
-        "Chiama su Discord, Telegram o Wi-Fi locale (elenca i dispositivi in rete e chiede quale scegliere).",
+        "Chiama su Discord o Telegram.",
         params(
             {
-                "platform": {"type": "string", "enum": ["auto", "discord", "telegram", "wifi"]},
-                "recipient": {"type": "string", "description": "contatto, @username, IP o dispositivo Wi-Fi"},
+                "platform": {"type": "string", "enum": ["auto", "discord", "telegram"]},
+                "recipient": {"type": "string", "description": "contatto o @username"},
                 "reason": {"type": "string", "description": "motivo o promemoria della chiamata"},
             },
         ),
